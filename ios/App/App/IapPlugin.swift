@@ -19,8 +19,15 @@ public class IapPlugin: CAPPlugin {
     ]
 
     private var updatesTask: Task<Void, Never>?
+    // Products are fetched once at launch so tapping a button opens the
+    // payment sheet right away instead of waiting on a network lookup.
+    private var productsTask: Task<[String: Product], Never>?
 
     public override func load() {
+        productsTask = Task {
+            let products = (try? await Product.products(for: IapPlugin.productIds)) ?? []
+            return Dictionary(uniqueKeysWithValues: products.map { ($0.id, $0) })
+        }
         // Listen for transactions that complete outside an explicit purchase()
         // call (e.g. Ask to Buy approval arriving later, or a restored
         // transaction), so those still get finished instead of staying pending.
@@ -42,8 +49,12 @@ public class IapPlugin: CAPPlugin {
         }
         Task {
             do {
-                let products = try await Product.products(for: [productId])
-                guard let product = products.first else {
+                var product = await productsTask?.value[productId]
+                if product == nil {
+                    // Launch prefetch failed (e.g. offline at launch): look it up now.
+                    product = try await Product.products(for: [productId]).first
+                }
+                guard let product = product else {
                     call.reject("Product not found in App Store Connect: \(productId)")
                     return
                 }
